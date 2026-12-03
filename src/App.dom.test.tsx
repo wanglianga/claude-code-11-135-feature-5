@@ -169,3 +169,89 @@ describe('App DOM 交互（默认回绕程序）', () => {
     expect(document.querySelector('.identity-name')?.textContent).toContain('回绕检查');
   });
 });
+
+describe('App DOM 交互 · 有界输入测试台', () => {
+  it('场景 A：一键载入回绕分支 → 双引擎一致、两边可达、失败见证可重新装载为调试初态', async () => {
+    await renderApp();
+    clickButton('有界输入测试台');
+    await flush(40);
+
+    // 载入题目指定场景（同时把预设与编辑器草稿切到分支回绕程序）
+    clickButton('载入场景：题目指定 · 回绕分支');
+    await flush(60);
+    expect(document.querySelector('.identity-name')?.textContent).toContain('分支回绕');
+
+    clickButton('运行有界测试台');
+    await flush(300);
+
+    const text = document.body.textContent ?? '';
+    // 双路等价徽标
+    expect(text).toContain('覆盖与断言结果完全一致');
+    // 两条边都有覆盖结论
+    expect(text).toContain('真边 · 非零跳转');
+    expect(text).toContain('假边 · 为零顺序');
+    // 代表输入分别是 R0=0 与 R0=65535
+    expect(text).toContain('R0=0（0x0000）');
+    expect(text).toContain('R0=65535（0xFFFF）');
+    // 断言 mem[7]==1 有 1 组失败（R0=65535 回绕走错零路）
+    const failChip = document.querySelector<HTMLButtonElement>('.tb-input-chip.is-fail');
+    expect(failChip).not.toBeNull();
+    expect(failChip?.textContent).toContain('R0=65535');
+
+    // 打开失败见证：参考机核对通过，逐步见证含回绕 JNZ 假边
+    act(() => failChip!.click());
+    await flush(60);
+    expect(document.body.textContent).toContain('父任务参考机重跑核对通过');
+    expect(document.body.textContent).toContain('假边顺序 · 判断值 0');
+
+    // 把该见证重新装载为新调试初态：手工寄存器 R0 变为 FFFF，步数清零
+    clickButton('重新装载该见证为新调试初态');
+    await flush(80);
+    expect(document.querySelectorAll('.reg-hex')[0].textContent).toBe('FFFF');
+    expect(document.querySelector('.step-counter b')?.textContent).toBe('0');
+    expect(document.body.textContent).toContain('已按见证重新装载');
+  });
+
+  it('场景 B：双寄存器小域 + 长前缀 → 6 组输入、符号复用前缀的工作量对比可见', async () => {
+    await renderApp();
+    clickButton('有界输入测试台');
+    await flush(40);
+
+    clickButton('载入场景：双寄存器小域');
+    await flush(60);
+    clickButton('运行有界测试台');
+    await flush(300);
+
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('覆盖与断言结果完全一致');
+    expect(text).toContain('候选求值 6 次');
+    expect(text).toContain('符号转移量约为枚举动态指令的');
+    // 仅 (R0=2,R1=1) 走零假边：假边覆盖 1 组
+    const falseRow = Array.from(document.querySelectorAll('.tb-cov-row')).find((row) =>
+      row.textContent?.includes('假边 · 为零顺序'),
+    );
+    expect(falseRow?.textContent).toContain('可达 · 1 组输入');
+    const trueRow = Array.from(document.querySelectorAll('.tb-cov-row')).find((row) =>
+      row.textContent?.includes('真边 · 非零跳转'),
+    );
+    expect(trueRow?.textContent).toContain('可达 · 5 组输入');
+  });
+
+  it('配置非法 N 时显示中文错误且不产生结果', async () => {
+    await renderApp();
+    clickButton('有界输入测试台');
+    await flush(40);
+    const nInput = document.querySelector<HTMLInputElement>('.tb-n-field input[type="number"]');
+    expect(nInput).not.toBeNull();
+    const input = nInput as HTMLInputElement;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(input, '0');
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    clickButton('运行有界测试台');
+    await flush(120);
+    expect(document.body.textContent).toContain('指令预算 N 必须是');
+    expect(document.querySelector('.tb-result')).toBeNull();
+  });
+});

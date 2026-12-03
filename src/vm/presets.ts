@@ -119,12 +119,95 @@ export const ERROR_DEMO_PRESET: Preset = {
   ].join('\n'),
 };
 
+/**
+ * 有界输入测试台题目指定场景 A：分支回绕。
+ * 严格按题目序列：MOV R1,1 → ADD R0,R1 → JNZ R0, NONZERO。
+ * R0 初值域 {0, 65535} 时：
+ *   R0=0     → ADD 后 R0=1（非零）→ JNZ 走真边到 NONZERO（非零路，mem[7]=1）；
+ *   R0=65535 → ADD 模 65536 回绕为 0 → JNZ 走假边顺序进入零路（mem[7]=0）。
+ * 两条边都必须在声明域 + N 内被覆盖，并各有具体输入见证。
+ */
+export const BRANCH_WRAP_SOURCE = [
+  '; 测试台场景 A：ADD 回绕改变 JNZ 走边（题目指定序列）',
+  '; 输入 R0 由测试台初态域给定，例如 {0, 65535}；R1 被 MOV 覆盖为 1',
+  'MOV R1, 1',
+  'ADD R0, R1',
+  'JNZ R0, NONZERO',
+  '; 假边（零路）：ADD 结果为 0 —— 仅 R0 初值 65535 回绕时发生',
+  'MOV R2, 0',
+  'STORE 7, R2',
+  'HALT',
+  'NONZERO:',
+  '; 真边（非零路）：ADD 结果非 0（R0 初值 0 时结果为 1）',
+  'MOV R2, 1',
+  'STORE 7, R2',
+  'HALT',
+  '',
+].join('\n');
+
+export const BRANCH_WRAP_PRESET: Preset = {
+  id: 'branch-wrap',
+  name: '分支回绕测试台用例（R0 域 {0,65535}）',
+  tag: '测试台·题目',
+  description:
+    'MOV R1,1 / ADD R0,R1 / JNZ R0,NONZERO：R0 初值 0 走非零真边（mem[7]=1），R0 初值 65535 经模 65536 回绕为 0 走零假边（mem[7]=0）。供“有界输入测试台”验证回绕对分支的影响。',
+  source: BRANCH_WRAP_SOURCE,
+};
+
+/**
+ * 生成长共同前缀对比程序（场景 B）。
+ * 前 prefixPairs*3 条指令是与 R0/R1 输入无关的公共初始化（累加常数并写内存），
+ * 之后用 R3=65533（即 -3 的 16 位表示）与两个小域输入 R0∈{0,1,2}、R1∈{0,1}
+ * 组合出可回绕的分支值：仅 (R0=2,R1=1) 使 (R0+65533+R1) mod 65536 = 0 走假边，
+ * 其余 5 组走真边。枚举引擎对每组输入重复整条长前缀；符号引擎只符号执行一次前缀。
+ */
+export function buildPrefixCompareSource(prefixPairs = 16): string {
+  const lines: string[] = [
+    '; 测试台场景 B：两个输入寄存器小域 + 长共同前缀（引擎工作量对比）',
+    '; R0 域 {0,1,2}，R1 域 {0,1}；前缀与输入无关，枚举重复执行、符号法复用',
+    'MOV R2, 0',
+  ];
+  for (let i = 1; i <= prefixPairs; i += 1) {
+    lines.push(`MOV R2, ${i}`);
+    lines.push('ADD R3, R2');
+    lines.push(`STORE ${100 + (i % 16)}, R3`);
+  }
+  lines.push('MOV R3, 65533'); // -3 的 16 位表示，使输入组合可回绕到 0
+  lines.push('ADD R0, R3'); // R0 = (R0 - 3) mod 65536
+  lines.push('ADD R1, R0'); // R1 = (R1 + R0) mod 65536
+  lines.push('JNZ R1, DONE');
+  lines.push('; 假边（零路）：仅 R0=2, R1=1 时总和回绕为 0');
+  lines.push('MOV R2, 0');
+  lines.push('STORE 7, R2');
+  lines.push('HALT');
+  lines.push('DONE:');
+  lines.push('; 真边（非零路）：其余 5 组输入');
+  lines.push('MOV R2, 1');
+  lines.push('STORE 7, R2');
+  lines.push('HALT');
+  lines.push('');
+  return lines.join('\n');
+}
+
+export const PREFIX_COMPARE_SOURCE = buildPrefixCompareSource(16);
+
+export const PREFIX_COMPARE_PRESET: Preset = {
+  id: 'prefix-compare',
+  name: '长前缀双输入对比（R0{0,1,2} R1{0,1}）',
+  tag: '测试台·对比',
+  description:
+    '约 50 条与输入无关的长共同前缀后，用 16 位回绕组合 R0/R1 小域（共 6 组）触发 JNZ：1 组走零假边、5 组走非零真边。用于比较枚举逐条执行与符号前缀分裂两种引擎的工作量与覆盖一致性。',
+  source: PREFIX_COMPARE_SOURCE,
+};
+
 export const PRESETS: Preset[] = [
   WRAP_PRESET,
   HOT_LOOP_PRESET,
   SUM_LOAD_PRESET,
   FALL_OFF_PRESET,
   ERROR_DEMO_PRESET,
+  BRANCH_WRAP_PRESET,
+  PREFIX_COMPARE_PRESET,
 ];
 
 /** 应用启动时默认装载的程序（用户打开即可单步）。 */

@@ -17,6 +17,14 @@ import { compileBlocks, CompiledProgram } from './blocks';
 import { runBenchmark, BenchResult } from './benchmark';
 import { assemble } from './assembler';
 import {
+  createAssignmentMachine,
+  runTestBench,
+  TestBenchConfig,
+  TestBenchOutcome,
+  TestBenchRun,
+  TestWitness,
+} from './testbench';
+import {
   createInitialMachine,
   stepCompiled,
   stepDecode,
@@ -67,6 +75,10 @@ export interface StudioSnapshot {
   selectedAddr: number | null;
   bench: BenchResult | null;
   benchRunning: boolean;
+  /** 有界输入测试台最近一次成功结果（键含程序身份与配置指纹；配置变更后由面板判旧） */
+  tbRun: TestBenchRun | null;
+  tbError: string[] | null;
+  tbRunning: boolean;
   saves: SavedSessionMeta[];
   savesLoaded: boolean;
   notice: Notice | null;
@@ -88,6 +100,9 @@ function initialSnapshot(): StudioSnapshot {
     selectedAddr: null,
     bench: null,
     benchRunning: false,
+    tbRun: null,
+    tbError: null,
+    tbRunning: false,
     saves: [],
     savesLoaded: false,
     notice: null,
@@ -176,6 +191,7 @@ export class Studio {
       breakpointLines: [...this.bpLines].sort((a, b) => a - b),
       bench: null,
       benchRunning: false,
+      tbRunning: false,
     };
     this.emit();
     return { ok: true, program };
@@ -193,6 +209,7 @@ export class Studio {
       machine: createInitialMachine(),
       debug: { status: 'ready', reason: null },
       events: [],
+      tbRunning: false,
     };
     this.emit();
   }
@@ -414,6 +431,69 @@ export class Studio {
       }
       return null;
     }
+  }
+
+  // ---- 有界输入测试台（独立机器实例，不碰手工调试局） ----------------------
+
+  /**
+   * 运行有界输入测试台。核心计算是纯同步的（枚举 + 符号双路），
+   * 先让出一帧绘制“运行中”状态；完成后只在代次未变（期间没有装载/重置）时回填。
+   * 测试台内部为每组输入创建全新机器，绝不读写 this.snap.machine。
+   */
+  async runTestBench(config: TestBenchConfig): Promise<TestBenchOutcome | null> {
+    const program = this.snap.program;
+    if (!program || this.snap.tbRunning) return null;
+    const gen = this.generation;
+    this.snap = { ...this.snap, tbRunning: true, tbError: null };
+    this.emit();
+    await yieldToUi(); // 让“测试台运行中”先绘制
+
+    let outcome: TestBenchOutcome;
+    try {
+      outcome = runTestBench(program, config);
+    } catch (e) {
+      outcome = { ok: false, errors: [`测试台运行异常：${(e as Error).message}`] };
+    }
+
+    if (gen !== this.generation) return outcome; // 期间已装载/重置，结果不覆盖新工作台
+    this.snap = {
+      ...this.snap,
+      tbRunning: false,
+      tbRun: outcome.ok ? outcome : null,
+      tbError: outcome.ok ? null : outcome.errors,
+    };
+    this.emit();
+    if (!outcome.ok) {
+      this.notify('error', `测试台配置无效：${outcome.errors[0] ?? '未知错误'}`);
+    }
+    return outcome;
+  }
+
+  /**
+   * 把某个见证的具体输入采用为“新调试初态”：
+   * 明确先用见证携带的源码【重新装载】程序（loadSource 会重建只读程序、
+   * 把机器重置为全零初态并令旧运行循环失效），再在这个全新机器上应用见证初态。
+   * 绝不会把输入硬写进当前暂停的手工机器。随后教师可单步/运行逐步复现见证。
+   */
+  loadWitnessIntoDebug(witness: TestWitness): void {
+    const loaded = this.loadSource(witness.programSource, witness.programName);
+    if (!loaded.ok || !loaded.program) {
+      this.notify('error', '见证所属程序重新装载失败，无法应用为调试初态。');
+      return;
+    }
+    const machine = createAssignmentMachine(witness.assignment);
+    this.snap = {
+      ...this.snap,
+      machine,
+      debug: { status: 'ready', reason: null },
+      events: [],
+      notice: null,
+    };
+    this.emit();
+    this.notify(
+      'success',
+      `已按见证重新装载「${witness.programName}」并应用初态（${witness.assignment.label}）：PC=0、0 步，可单步复现该见证。`,
+    );
   }
 
   // ---- IndexedDB 存档 / 恢复 ---------------------------------------------

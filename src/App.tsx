@@ -8,13 +8,14 @@ import { TraceLog } from './components/TraceLog';
 import { BreakpointPanel } from './components/BreakpointPanel';
 import { SavePanel } from './components/SavePanel';
 import { BenchmarkPanel } from './components/BenchmarkPanel';
+import { TestBenchPanel } from './components/TestBenchPanel';
 import { HelpCard } from './components/HelpCard';
 import { describePause } from './components/pauseText';
 import { PRESETS } from './vm/presets';
 import type { SavedSessionRecord } from './vm/storage';
 import { hex2, hex4 } from './vm/util';
 
-type TabKey = 'explain' | 'trace' | 'bp' | 'save' | 'bench';
+type TabKey = 'explain' | 'trace' | 'bp' | 'save' | 'bench' | 'testbench';
 
 const TABS: Array<{ key: TabKey; label: string }> = [
   { key: 'explain', label: '指令解释' },
@@ -22,6 +23,7 @@ const TABS: Array<{ key: TabKey; label: string }> = [
   { key: 'bp', label: '断点' },
   { key: 'save', label: '存档（IndexedDB）' },
   { key: 'bench', label: '解码 vs 块编译' },
+  { key: 'testbench', label: '有界输入测试台' },
 ];
 
 export function App() {
@@ -367,6 +369,7 @@ export function App() {
               {tab === 'bp' ? <BreakpointPanel studio={studio} /> : null}
               {tab === 'save' ? <SavePanel studio={studio} onRestored={handleRestored} /> : null}
               {tab === 'bench' ? <BenchmarkPanel studio={studio} /> : null}
+              {tab === 'testbench' ? <TestBenchPanel studio={studio} onLoadPreset={handlePresetChange} /> : null}
             </div>
           </div>
         </section>
